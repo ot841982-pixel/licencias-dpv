@@ -1,5 +1,5 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
-const { spawn, execSync } = require('child_process');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const log = require('electron-log');
@@ -50,16 +50,30 @@ function getServerUrl() {
 
 // ─── Utilidades Docker (solo modo server) ─────────────────────────────────────
 function isDockerRunning() {
-  try {
-    execSync('docker info', { stdio: 'ignore', timeout: 8000 });
-    return { ok: true };
-  } catch (e) {
-    const msg = (e.message || '').toLowerCase();
-    if (msg.includes('timeout') || msg.includes('pipe') || msg.includes('connect')) {
-      return { ok: false, notRunning: true };
+  return new Promise((resolve) => {
+    let resolved = false;
+    const done = (result) => { if (!resolved) { resolved = true; resolve(result); } };
+
+    const timer = setTimeout(() => done({ ok: false, notRunning: true }), 8000);
+
+    let proc;
+    try {
+      proc = spawn('docker', ['info'], { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true });
+    } catch {
+      clearTimeout(timer);
+      return done({ ok: false, notInstalled: true });
     }
-    return { ok: false, notInstalled: true };
-  }
+
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      done(code === 0 ? { ok: true } : { ok: false, notRunning: true });
+    });
+    proc.on('error', (e) => {
+      clearTimeout(timer);
+      const msg = (e.message || '').toLowerCase();
+      done(msg.includes('enoent') ? { ok: false, notInstalled: true } : { ok: false, notRunning: true });
+    });
+  });
 }
 
 function runDockerCompose(args) {
@@ -149,8 +163,8 @@ app.whenReady().then(async () => {
     await new Promise(r => splash.webContents.isLoading() ? splash.webContents.once('did-finish-load', r) : r());
 
     try {
-      sendStatus('Verificando Docker... (puede tardar hasta 30 segundos)');
-      const docker = isDockerRunning();
+      sendStatus('Verificando Docker... (puede tardar hasta 10 segundos)');
+      const docker = await isDockerRunning();
       if (!docker.ok) {
         if (docker.notRunning) {
           splash.webContents.send('error',
