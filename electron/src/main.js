@@ -27,6 +27,10 @@ const APP_DIR = app.isPackaged
 const READY_CHECK_INTERVAL = 2000;
 const MAX_WAIT_MS = 120_000;
 
+const DOCKER_IMAGES_DIR = app.isPackaged
+  ? path.join(process.resourcesPath, 'docker-images')
+  : null;
+
 // ─── Configuración de IP (solo modo client) ───────────────────────────────────
 const CONFIG_PATH = path.join(app.getPath('userData'), 'config.json');
 
@@ -76,13 +80,25 @@ function isDockerRunning() {
   });
 }
 
-function runDockerCompose(args) {
-  return new Promise((resolve, reject) => {
-    log.info(`docker compose ${args.join(' ')}`);
-    const proc = spawn('docker', ['compose', ...args], {
-      cwd: APP_DIR,
+function loadDockerImages() {
+  if (!DOCKER_IMAGES_DIR || !fs.existsSync(DOCKER_IMAGES_DIR)) return Promise.resolve();
+  const tars = fs.readdirSync(DOCKER_IMAGES_DIR).filter(f => f.endsWith('.tar'));
+  if (tars.length === 0) return Promise.resolve();
+  return tars.reduce((chain, tar) => chain.then(() => new Promise((resolve, reject) => {
+    const tarPath = path.join(DOCKER_IMAGES_DIR, tar);
+    log.info(`docker load ${tar}`);
+    const proc = spawn('docker', ['load', '-i', tarPath], {
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     });
+    proc.stdout.on('data', (d) => log.info('[docker load]', d.toString().trim()));
+    proc.stderr.on('data', (d) => log.warn('[docker load]', d.toString().trim()));
+    proc.on('close', (code) => code === 0 ? resolve() : reject(new Error(`docker load ${tar} failed with code ${code}`)));
+    proc.on('error', reject);
+  })), Promise.resolve());
+}
+
+function runDockerCompose(args) {
     proc.stdout.on('data', (d) => log.info('[docker]', d.toString().trim()));
     proc.stderr.on('data', (d) => log.warn('[docker]', d.toString().trim()));
     proc.on('close', (code) => {
@@ -179,7 +195,8 @@ app.whenReady().then(async () => {
         }
         return;
       }
-      sendStatus('Iniciando servicios (primera vez puede tardar unos minutos)...');
+      sendStatus('Iniciando servicios...');
+      await loadDockerImages();
       await runDockerCompose(['up', '-d']);
       sendStatus('Esperando que la aplicación esté lista...');
       await waitForApp('http://localhost', MAX_WAIT_MS);

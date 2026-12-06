@@ -35,14 +35,28 @@ jobs:
         run: npm install
         working-directory: electron
 
-      # ── Build instalador SERVIDOR ──────────────────────────────────────────
+      # ── Build imágenes Docker y exportar como .tar ────────────────────────
+      - name: Set up Docker
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and export Docker images
+        run: |
+          mkdir docker-images
+          docker compose build
+          docker save licencias-dpv-backend:latest -o docker-images/backend.tar
+          docker save licencias-dpv-frontend:latest -o docker-images/frontend.tar
+          docker pull mongo:7
+          docker save mongo:7 -o docker-images/mongodb.tar
+        shell: pwsh
+
+      # ── Build instalador SERVIDOR ─────────────────────────────────────────
       - name: Build Server installer
         run: npm run build:server
         working-directory: electron
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      # ── Cambiar licenciasMode a client y build instalador CLIENTE ──────────
+      # ── Cambiar licenciasMode a client y build instalador CLIENTE ─────────
       - name: Set client mode in package.json
         run: |
           $pkg = Get-Content electron/package.json | ConvertFrom-Json
@@ -56,7 +70,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      # ── Subir ambos instaladores ───────────────────────────────────────────
+      # ── Subir instaladores ────────────────────────────────────────────────
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
