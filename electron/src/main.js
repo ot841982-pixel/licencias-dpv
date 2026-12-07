@@ -99,12 +99,18 @@ function loadDockerImages() {
 }
 
 function runDockerCompose(args) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn('docker', ['compose', '-f', path.join(APP_DIR, 'docker-compose.yml'), ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     proc.stdout.on('data', (d) => log.info('[docker]', d.toString().trim()));
     proc.stderr.on('data', (d) => log.warn('[docker]', d.toString().trim()));
     proc.on('close', (code) => {
       if (code === 0) resolve();
       else reject(new Error(`docker compose exited with code ${code}`));
     });
+    proc.on('error', reject);
     dockerProcess = proc;
   });
 }
